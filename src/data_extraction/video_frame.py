@@ -54,13 +54,13 @@ def __sample_labeler(video_frame_df: pd.DataFrame) -> pd.DataFrame:
 
     Parameters:
         video_frame_df (pd.DataFrame): Video frame DataFrame containing eligible labelers.
-    
+
     Returns:
         pd.DataFrame: Video frame DataFrame with an additional column 'selected_labeler' containing the sampled labeler.
     '''
     video_frame_df['eligible_labelers'] = video_frame_df.apply(__select_eligible_labelers, axis=1)
-    video_frame_df['selected_labeler'] = video_frame_df['eligible_labelers'].apply(lambda x: np.random.choice(x) if len(x) > 0 else None)    
-    
+    video_frame_df['selected_labeler'] = video_frame_df['eligible_labelers'].apply(lambda x: np.random.choice(x) if len(x) > 0 else None)
+
     return video_frame_df
 
 
