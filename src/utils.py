@@ -30,10 +30,8 @@ def get_project_root_directory() -> str:
     Does not depend on the repository folder name. Set the INCA_ROOT environment
     variable to override it (e.g. when data lives outside the source tree).
     '''
-    env_root = os.environ.get("INCA_ROOT")
-    if env_root:
-        return os.path.abspath(env_root)
-    return os.path.dirname(get_script_directory())
+    from src.paths import get_project_root  # mesma regra, num módulo leve (sem torch)
+    return str(get_project_root())
 
 def get_script_relative_path(relative_path: str) -> str:
     '''Get the absolute path to a file relative to the script's directory.'''

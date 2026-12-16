@@ -27,14 +27,14 @@ INCA-Research/
 │   ├── 03_modelos/            # treino e comparação dos modelos
 │   └── literatura/            # busca, unificação e triagem de artigos
 ├── data/
-│   ├── metadados/             # video_dictionary.csv, video_frame_metadata.csv, split_folds_test.csv
+│   ├── metadados/             # video_dictionary.csv, video_frame_metadata_points.csv, video_frame_metadata_masks.csv, split_folds_test.csv
 │   └── relabeling/            # listas de frames para re-rotular, por rotulador e tipo
 ├── requirements/              # base.txt, labeling.txt, literature.txt
 ├── templates/                 # template de apresentação
 └── obsoleto/                  # código antigo guardado para consulta (ver obsoleto/README.md)
 ```
 
-Todo notebook começa com uma célula que muda o diretório de trabalho para a raiz do repositório. Por isso os caminhos dentro deles são relativos à raiz (`data/...`) e os imports são `from src...`.
+Todo notebook começa com `from src.paths import set_project_root; ROOT = set_project_root()`, que muda o diretório de trabalho para a raiz do repositório. Por isso os caminhos dentro deles são relativos à raiz (`data/...`) e os imports são `from src...`. Isso exige o projeto instalado em modo editável (`pip install -e .`, ver Instalação).
 
 ## Instalação
 
@@ -46,7 +46,10 @@ cd INCA-Research
 python -m venv .venv
 pip install -r requirements/base.txt         # dados, treino e avaliação
 pip install -r requirements/labeling.txt     # + ferramenta de re-rotulagem (napari)
+pip install -e . --no-deps                   # torna `src` importável de qualquer pasta
 ```
+
+O `pip install -e .` é editável: o Python lê o código direto de `src/`, então alterações valem na hora, e nada precisa ser reinstalado. Ele não instala nenhuma biblioteca (o `pyproject.toml` não lista dependências). Rode-o também no ambiente da revisão de literatura.
 
 A revisão de literatura usa um ambiente separado, porque precisa de versões mais novas de matplotlib e seaborn:
 
@@ -94,7 +97,7 @@ VFSSImageDataset(
     sigma: int = 10)
 ```
 
-- **video_frame_df**: DataFrame de `video_frame_metadata.csv`. Se `offline_augmentation=True`, use o DataFrame devolvido pela função de offline augmentation.
+- **video_frame_df**: DataFrame de `video_frame_metadata_points.csv`. Se `offline_augmentation=True`, use o DataFrame devolvido pela função de offline augmentation.
 - **output_dim**: dimensão da imagem de saída. Deve bater com os resizes da transformação.
 - **transform**: transformação aplicada à entrada e ao alvo. Se tiver partes aleatórias, é online augmentation e só deve ser usada no treino.
 - **offline_augmentation**: com `True`, a aleatoriedade já foi aplicada na base aumentada. Nesse caso a transformação online deve ficar só com resize e conversão para tensor.

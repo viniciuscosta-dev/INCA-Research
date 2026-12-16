@@ -10,8 +10,8 @@ import numpy as np
 import warnings
 warnings.simplefilter(action='ignore', category=FutureWarning)
 
-# Set a random seed for reproducibility
-np.random.seed(42)
+# O sorteio do rotulador usa uma semente própria por chamada (parâmetro `seed`
+# de create_video_frame_df), então o resultado não depende da ordem das chamadas.
 
 
 def __check_labeled_wo_assignment(video_frame_df: pd.DataFrame) -> None:
@@ -48,18 +48,22 @@ def __get_target_path(row):
         else:
             return None
 
-def __sample_labeler(video_frame_df: pd.DataFrame) -> pd.DataFrame:
+def __sample_labeler(video_frame_df: pd.DataFrame, seed: int = 42) -> pd.DataFrame:
     '''
     Sample one labeler randomly from the eligible labelers for each video frame.
 
     Parameters:
         video_frame_df (pd.DataFrame): Video frame DataFrame containing eligible labelers.
+        seed (int): Seed of a generator local to this call. With the same data and seed the
+            selection is always the same, whatever ran before. It reproduces the previous
+            behaviour of np.random.seed(seed) followed by a single call.
 
     Returns:
         pd.DataFrame: Video frame DataFrame with an additional column 'selected_labeler' containing the sampled labeler.
     '''
     video_frame_df['eligible_labelers'] = video_frame_df.apply(__select_eligible_labelers, axis=1)
-    video_frame_df['selected_labeler'] = video_frame_df['eligible_labelers'].apply(lambda x: np.random.choice(x) if len(x) > 0 else None)
+    rng = np.random.RandomState(seed)
+    video_frame_df['selected_labeler'] = video_frame_df['eligible_labelers'].apply(lambda x: rng.choice(x) if len(x) > 0 else None)
 
     return video_frame_df
 
@@ -270,7 +274,8 @@ def create_video_frame_df(
     batch : Optional[list[str]] = None,
     labeler: Optional[list[str]] = None,
     labeler_filter_criteria: str = 'union',
-    target: str = 'mask'
+    target: str = 'mask',
+    seed: int = 42
 ) -> pd.DataFrame:
     """
     Create labeled frames metadata DataFrame from the given path by extracting label and atribution metadata.
@@ -307,6 +312,10 @@ def create_video_frame_df(
         target (str):
             The labeling target. It can be either 'mask' or 'points'. Default to 'mask'.
 
+        seed (int):
+            Seed for the random choice of the labeler of each frame. Each call uses its own
+            generator, so the points and mask DataFrames are reproducible in any order. Default 42.
+
 
     Returns:
         video_frame_df (pd.DataFrame)
@@ -336,7 +345,7 @@ def create_video_frame_df(
     )
 
     # Sample labeler from labelers with valid target for each frame
-    video_frame_df = __sample_labeler(video_frame_df)
+    video_frame_df = __sample_labeler(video_frame_df, seed=seed)
 
     video_frame_df = add_target_dir(video_frame_df, target)
     video_frame_df = add_video_path(video_frame_df, videos_dir)

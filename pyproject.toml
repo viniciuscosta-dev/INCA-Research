@@ -1,0 +1,21 @@
+# Torna o pacote `src` importável de qualquer pasta (notebooks, scripts) com:
+#     pip install -e .
+# A instalação é editável: o Python lê o código direto desta pasta, então
+# alterações em src/ valem na hora. Nenhuma dependência é instalada aqui;
+# as bibliotecas continuam vindo de requirements/*.txt.
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inca-research"
+version = "0.1.0"
+description = "Pipeline de dados, rótulos e modelos do projeto INCA (videofluoroscopia cervical)."
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src", "src.*"]
+namespaces = true

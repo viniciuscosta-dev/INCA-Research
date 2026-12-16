@@ -1,0 +1,42 @@
+"""
+paths.py
+========
+Localização da raiz do repositório. Módulo leve (só biblioteca padrão), para
+ser a primeira importação de qualquer notebook:
+
+    from src.paths import set_project_root
+    ROOT = set_project_root()
+
+Requer o projeto instalado em modo editável (``pip install -e .`` na raiz),
+o que torna ``src`` importável de qualquer pasta.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+
+def get_project_root() -> Path:
+    """
+    Raiz do repositório: a pasta que contém ``src/``.
+
+    Não depende do nome da pasta do repositório. A variável de ambiente
+    ``INCA_ROOT`` sobrescreve o valor (ex.: dados fora da árvore do código).
+    """
+    env_root = os.environ.get("INCA_ROOT")
+    if env_root:
+        return Path(env_root).resolve()
+    return Path(__file__).resolve().parent.parent
+
+
+def set_project_root() -> Path:
+    """
+    Muda o diretório de trabalho para a raiz do repositório e a devolve.
+
+    Assim os caminhos relativos usados nos notebooks (``data/...``) funcionam
+    em qualquer pasta onde o notebook esteja.
+    """
+    root = get_project_root()
+    os.chdir(root)
+    return root

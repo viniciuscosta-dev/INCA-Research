@@ -15,7 +15,9 @@ Uso
         review_csv_path          = "revisao_rotulador1.csv",
         video_frame_metadata_df  = metadata_df,
         videos_root              = "/data/videos",        # pasta com os .avi
-        output_root              = "/data/revisados",     # pasta de saída (nova)
+        labeler                  = "VC",
+        modo                     = "revisados",           # ou "sobrescrever"
+        revisados_root           = "data/relabeling/revisados",
         video_filename_pattern   = "video_{video_id}.avi" # padrão do nome do arquivo
     )
 
@@ -443,12 +445,23 @@ class LabelEditorApp:
     videos_root : str
         Pasta raiz contendo os arquivos .avi.
     output_root : str or None
-        Pasta de saída onde os rótulos editados serão salvos.
-        Se None, sobrescreve os arquivos originais em file_path.
+        Legado. Se informado (e ``modo`` não), equivale a
+        ``modo="revisados"`` com ``revisados_root=output_root``.
+    labeler : str
+        Rotulador cujos rótulos estão sendo editados.
     video_filename_pattern : str
         Padrão do nome do arquivo de vídeo. Use ``{video_id}`` como
         placeholder. Ex.: ``"video_{video_id}.avi"``.
+    modo : {"sobrescrever", "revisados"} or None
+        ``"sobrescrever"`` grava por cima do rótulo original em ``file_path``.
+        ``"revisados"`` nunca toca na pasta original: grava uma cópia em
+        ``revisados_root/batch-X/ROTULADOR/vY_fZ``, espelhando a estrutura
+        da pasta de rótulos. Se None, é deduzido de ``output_root``.
+    revisados_root : str
+        Raiz da cópia usada no modo ``"revisados"``.
     """
+
+    MODOS = ("sobrescrever", "revisados")
 
     def __init__(
         self,
@@ -458,6 +471,8 @@ class LabelEditorApp:
         output_root: str | None,
         labeler: str,
         video_filename_pattern: str = "video_{video_id}.avi",
+        modo: str | None = None,
+        revisados_root: str = "data/relabeling/revisados",
     ):
         self.review_csv_path = review_csv_path
         self.metadata_df = video_frame_metadata_df.copy()
@@ -465,6 +480,16 @@ class LabelEditorApp:
         self.output_root = output_root
         self.labeler = labeler
         self.video_filename_pattern = video_filename_pattern
+
+        # Compatibilidade: output_root antigo => modo revisados nessa raiz
+        if modo is None:
+            modo = "revisados" if output_root else "sobrescrever"
+        if modo not in self.MODOS:
+            raise ValueError(f"modo deve ser um de {self.MODOS}, recebido: {modo!r}")
+        self.modo = modo
+        self.revisados_root = output_root if output_root else revisados_root
+        print(f"[ℹ] Modo de gravação: {self.modo}"
+              + (f" (cópias em {self.revisados_root})" if self.modo == "revisados" else " (grava na pasta original)"))
 
         # Carrega o CSV de revisão
         self.review_df = pd.read_csv(review_csv_path)
@@ -517,6 +542,29 @@ class LabelEditorApp:
         # Path normaliza separadores automaticamente no Windows
         return str(Path(self.videos_root) / filename)
 
+    def _revisado_dir(self, file_path: str) -> str:
+        """``revisados_root/batch-X/ROTULADOR/vY_fZ``, espelhando a pasta original do rótulo."""
+        partes = Path(file_path).parts[-3:]
+        if len(partes) != 3 or not partes[0].startswith("batch-"):
+            raise ValueError(
+                f"file_path fora do padrão .../batch-X/ROTULADOR/vY_fZ: {file_path}"
+            )
+        return str(Path(self.revisados_root).joinpath(*partes))
+
+    def _output_dir(self, file_path: str) -> str:
+        """Pasta onde o rótulo editado é gravado, conforme o modo."""
+        if self.modo == "sobrescrever":
+            return str(Path(file_path))
+        return self._revisado_dir(file_path)
+
+    def _source_dir(self, file_path: str, filename: str) -> str:
+        """Pasta de onde o rótulo é lido: no modo revisados, a cópia revisada tem prioridade."""
+        if self.modo == "revisados":
+            revisado = self._revisado_dir(file_path)
+            if os.path.exists(os.path.join(revisado, filename)):
+                return revisado
+        return str(Path(file_path))
+
     def _get_metadata(self, video_frame: str) -> pd.Series:
         mask = self.metadata_df["video_frame"] == video_frame
         # Filtra por rotulador se a coluna existir, para evitar ambiguidade
@@ -561,17 +609,19 @@ class LabelEditorApp:
         file_path = meta["file_path"]
 
         if rotulo == "point":
-            if meta.get("has_points", False):
+            source = self._source_dir(file_path, "Results.csv")
+            if meta.get("has_points", False) or source != str(Path(file_path)):
                 try:
-                    pts = load_points(file_path)   # função externa — import do chamador
+                    pts = load_points(source)   # função externa — import do chamador
                     # napari Points usa ordem (row, col) = (y, x)
                     points = pts[:, ::-1]  # converte [x,y] → [y,x]
                 except Exception as e:
                     print(f"[AVISO] Não foi possível carregar pontos: {e}")
 
         elif rotulo == "mask":
-            if meta.get("has_mask", False):
-                mask_path = str(Path(file_path) / "Mask.tif")
+            source = self._source_dir(file_path, "Mask.tif")
+            if meta.get("has_mask", False) or source != str(Path(file_path)):
+                mask_path = str(Path(source) / "Mask.tif")
                 try:
                     mask = cv2.imread(mask_path, cv2.IMREAD_UNCHANGED)
                     if mask is None:
@@ -692,12 +742,9 @@ class LabelEditorApp:
         meta = self._get_metadata(video_frame)
         file_path = meta["file_path"]
 
-        # Se output_root é None: sobrescreve na pasta original (file_path)
-        # Caso contrário: salva em output_root / video_frame
-        if self.output_root is None:
-            output_dir = str(Path(file_path))
-        else:
-            output_dir = str(Path(self.output_root) / video_frame)
+        # "sobrescrever": pasta original (file_path)
+        # "revisados":    revisados_root/batch-X/ROTULADOR/vY_fZ (nunca toca a original)
+        output_dir = self._output_dir(file_path)
 
         if rotulo == "point":
             pts_yx = self._points_layer.data  # (N, 2) em [y, x]
@@ -897,6 +944,8 @@ def run_label_editor(
     labeler: str,
     output_root: str | None = None,
     video_filename_pattern: str = "video_{video_id}.avi",
+    modo: str | None = None,
+    revisados_root: str = "data/relabeling/revisados",
 ) -> pd.DataFrame:
     """
     Abre a interface interativa de edição de rótulos.
@@ -917,12 +966,20 @@ def run_label_editor(
         a linha correta em video_frame_metadata_df quando o mesmo
         video_frame aparece para múltiplos rotuladores.
     output_root : str or None, opcional
-        Pasta de saída onde os rótulos editados serão salvos.
-        Estrutura: ``output_root/{video_frame}/Results.csv`` ou ``Mask.tif``.
-        Se None, sobrescreve os arquivos originais em ``file_path`` de cada frame.
+        Legado. Se informado (e ``modo`` não), equivale a
+        ``modo="revisados"`` com ``revisados_root=output_root``.
     video_filename_pattern : str, opcional
         Padrão do nome do arquivo de vídeo. Use ``{video_id}`` como
         placeholder. Padrão: ``"video_{video_id}.avi"``.
+    modo : {"sobrescrever", "revisados"} or None, opcional
+        ``"sobrescrever"``: grava por cima do rótulo original em ``file_path``.
+        ``"revisados"``: grava uma cópia de teste em
+        ``revisados_root/batch-X/ROTULADOR/vY_fZ/Results.csv`` (ou ``Mask.tif``),
+        sem tocar na pasta original. Ao reabrir um frame já revisado, a cópia
+        revisada é carregada. Se None, é deduzido de ``output_root``
+        (None => ``"sobrescrever"``, como antes).
+    revisados_root : str, opcional
+        Raiz da cópia do modo ``"revisados"``.
 
     Retorna
     -------
@@ -940,7 +997,8 @@ def run_label_editor(
     ...     review_csv_path         = "revisao_rotulador1.csv",
     ...     video_frame_metadata_df = metadata,
     ...     videos_root             = "/data/videos",
-    ...     output_root             = "/data/revisados",
+    ...     labeler                 = "VC",
+    ...     modo                    = "revisados",
     ...     video_filename_pattern  = "video_{video_id}.avi",
     ... )
     >>> print(df_final[["video_frame", "rotulo", "revisado", "revisado_em"]])
@@ -952,6 +1010,8 @@ def run_label_editor(
         output_root=output_root,
         labeler=labeler,
         video_filename_pattern=video_filename_pattern,
+        modo=modo,
+        revisados_root=revisados_root,
     )
     app.run()
     # Expõe o objeto app no módulo para acesso ao review_df em notebooks

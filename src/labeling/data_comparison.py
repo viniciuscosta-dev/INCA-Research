@@ -111,7 +111,18 @@ def check_inverted_masks(row):
     return
 
 # Corrige e Salva Quais Máscaras Estão Invertidas
-def correct_inverted_masks(row):
+def correct_inverted_masks(row, modo="sobrescrever", revisados_root="data/relabeling/revisados"):
+    """
+    Inverte e salva a máscara cuja moda é 255 (fundo branco).
+
+    modo="sobrescrever": grava por cima de ``file_path/Mask.tif``.
+    modo="revisados":    grava em ``revisados_root/batch-X/ROTULADOR/vY_fZ/Mask.tif``,
+                         sem tocar no original (mesma estrutura do editor de rótulos).
+    Uso: ``df.apply(correct_inverted_masks, axis=1, modo="revisados")``.
+    """
+    if modo not in ("sobrescrever", "revisados"):
+        raise ValueError(f"modo deve ser 'sobrescrever' ou 'revisados', recebido: {modo!r}")
+
     has_mask = row["has_mask"]
     video_frame = row["video_frame"]
     file_path = row["file_path"]
@@ -122,10 +133,18 @@ def correct_inverted_masks(row):
         moda = stats.mode(mask, axis=None)
         if moda.mode == 255:
             mask_invert = invert_color_mask(mask)
-            cv2.imwrite(path_label, mask_invert)
+            if modo == "sobrescrever":
+                path_saida = path_label
+            else:
+                partes = os.path.normpath(file_path).split(os.sep)[-3:]
+                pasta_saida = os.path.join(revisados_root, *partes)
+                os.makedirs(pasta_saida, exist_ok=True)
+                path_saida = os.path.join(pasta_saida, "Mask.tif")
+            cv2.imwrite(path_saida, mask_invert)
             print(f"\nMáscara Invertida\n\t" \
                   f"Frame: {video_frame}\n\t" \
                   f"Label Folder: {file_path}\n\t" \
+                  f"Salva em: {path_saida}\n\t" \
                   f"Moda: {moda.mode}")
         elif moda.mode != 0:
             print(f"\nModa da máscara Incoerente (diferente de 0 ou 1)\n\t" \

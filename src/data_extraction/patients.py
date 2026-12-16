@@ -9,7 +9,7 @@ def read_video_reindex_file(pacientes_csv_path: str) -> pd.DataFrame:
 
 def extract_patients_w_name_metadata(patients_w_name_metadata_df: pd.DataFrame) -> pd.DataFrame:
     '''Extracts patient video metadata from the file path.'''
-    
+
     # Extract paciente_id and momento_procedimento from the path
     patients_w_name_metadata_df['paciente_id'] = patients_w_name_metadata_df['path'].str.extract(r'Pacientes\\(\d+)')[0].astype(int)
     patients_w_name_metadata_df['momento_procedimento'] = patients_w_name_metadata_df['path'].str.extract(r'\\([^\\]+)\\[^\\]+\.avi')[0]
@@ -51,7 +51,7 @@ def get_patients_metadata_from_reindex_file(video_reindex_csv_path: str) -> pd.D
     Returns:
         pd.DataFrame: DataFrame containing video metadata.
     '''
-    
+
     video_reindex_df = read_video_reindex_file(video_reindex_csv_path)
 
     video_reindex_df['fonte_dados'] = video_reindex_df['path'].apply(
@@ -86,13 +86,13 @@ def get_patients_metadata_from_reindex_file(video_reindex_csv_path: str) -> pd.D
 
 def save_patients_metadata_to_csv(patients_metadata_df: pd.DataFrame, filename: str = 'patients_metadata.csv', output_dir: str= None):
     '''Save the patients metadata DataFrame to a CSV file.'''
-    
+
     relative_metadata_dir = 'data/metadados/'
-    
+
     if output_dir is None:
         root_dir = get_project_root_directory()
         output_dir = os.path.join(root_dir, relative_metadata_dir)
-    
+
     # Ensure the output directory exists
     os.makedirs(output_dir, exist_ok=True)
 
@@ -104,7 +104,7 @@ def save_patients_metadata_to_csv(patients_metadata_df: pd.DataFrame, filename: 
 
 def load_patients_metadata_from_csv(path=None, filename: str = 'patients_metadata.csv', input_dir: str= None) -> pd.DataFrame:
     '''Load the patients metadata DataFrame from a CSV file. If no path is provided, it loads from a default location (data/metadados/patients_metadata.csv).
-    
+
     Parameters:
         path (str): Full path to the CSV file. If provided, this is used directly
         filename (str): Name of the CSV file to load.
@@ -122,13 +122,13 @@ def load_patients_metadata_from_csv(path=None, filename: str = 'patients_metadat
 
         # Construct the full path to the CSV file
         path = os.path.join(input_dir, filename)
-    
+
     if not os.path.exists(path):
         raise FileNotFoundError(f"Patients metadata file not found: {path}. Please generate it using the 'patients.py' script with the appropriate reindex file (also called ''reindex dict'').")
-    
+
     patients_metadata_df = pd.read_csv(path, dtype={'video_id': str})
     return patients_metadata_df
-    
+
 
 if __name__ == '__main__':
     video_reindex_csv_path = 'data/metadados/video_dictionary.csv'
@@ -137,10 +137,9 @@ if __name__ == '__main__':
     if os.path.exists(patients_metadata_path):
         print(f"Patients metadata file already exists at: {patients_metadata_path}. No need to regenerate.")
         exit(0)
-    
+
     if not os.path.exists(video_reindex_csv_path):
         raise FileNotFoundError(f"Video reindex file not found: {video_reindex_csv_path}. Please provide the correct path to generate patients metadata.")
-    
+
     patients_metadata_df = get_patients_metadata_from_reindex_file(video_reindex_csv_path)
     save_patients_metadata_to_csv(patients_metadata_df)
-        
