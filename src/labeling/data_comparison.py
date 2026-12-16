@@ -9,6 +9,8 @@ from scipy import stats
 import cv2
 import operator
 import seaborn as sns
+import matplotlib.patches as mpatches
+from tqdm import tqdm
 
 from src.create_folders import get_frame_from_video
 from src.target.points import load_points
@@ -169,8 +171,24 @@ def generate_color_list(n, cmap_name="spring"):
 
     return colors
 
+# Finaliza uma figura de comparação: salva (se houver pasta) e exibe ou fecha
+def _finish_coherence_figure(fig, video_frame, output_folder="", show=True):
+    if output_folder:
+        os.makedirs(output_folder, exist_ok=True)
+        fig.savefig(os.path.join(output_folder, video_frame + ".png"), bbox_inches="tight")
+    if show:
+        plt.show()
+    plt.close(fig)
+
+
 # Visualizando Marcações de Pontos
-def plot_coherence_points(df_video_frame, video_folder, output_folder = ""):
+def plot_coherence_points(df_video_frame, video_folder, output_folder="", show=True):
+    """
+    Uma figura por frame: um painel por rotulador e um painel com a sobreposição.
+    ``output_folder``: se informado, salva ``<output_folder>/<video_frame>.png`` (cria a pasta).
+    ``show``: exibe a figura; com False ela só é salva (se houver pasta) e fechada.
+    """
+    df_video_frame = df_video_frame.reset_index(drop=True)
     n_rotuladores = df_video_frame.shape[0]
     colors = generate_color_list(n_rotuladores)
 
@@ -181,14 +199,15 @@ def plot_coherence_points(df_video_frame, video_folder, output_folder = ""):
     path_video = os.path.join(video_folder, f"{video_id}.avi")
     frame = get_frame_from_video(path_video, int(frame_id))
 
-    fig, ax = plt.subplots(1,n_rotuladores+1, figsize=(5*(n_rotuladores+1),5))
+    fig, ax = plt.subplots(1, n_rotuladores + 1, figsize=(5 * (n_rotuladores + 1), 5))
 
     # Plot por Rotulador
     all_points = []
     all_labelers = []
     all_distance = []
+    all_colors = []
     for i in range(n_rotuladores):
-        df_rotulador = df_video_frame.loc[i]
+        df_rotulador = df_video_frame.iloc[i]
         labeler = df_rotulador['labeler']
         ax[i].imshow(frame)
         if df_rotulador["has_points"]:
@@ -197,12 +216,13 @@ def plot_coherence_points(df_video_frame, video_folder, output_folder = ""):
             ponto_medio = (points[0] + points[1]) / 2
 
             ax[i].scatter(points[:, 0], points[:, 1], color=colors[i], marker='o', s=5, linewidths=1)
-            ax[i].plot(points[:, 0], points[:, 1], color=colors[i], lw=1, alpha = 0.3)
+            ax[i].plot(points[:, 0], points[:, 1], color=colors[i], lw=1, alpha=0.3)
             ax[i].text(ponto_medio[0] + 10, ponto_medio[1], f'{distance:.1f} px',
                        color=colors[i], fontweight='bold', fontsize=12)
             all_points.append(points)
             all_labelers.append(labeler)
             all_distance.append(distance)
+            all_colors.append(colors[i])
         else:
             ax[i].text(frame.shape[1]/2, frame.shape[0]/2, 'NÃO ROTULADO',
                        color='red', fontweight='bold', fontsize=20, ha='center', va='center')
@@ -211,24 +231,27 @@ def plot_coherence_points(df_video_frame, video_folder, output_folder = ""):
 
     # Plot Geral
     ax[n_rotuladores].imshow(frame)
-    for i in range(len(all_points)):
-        points = all_points[i]
-        ax[n_rotuladores].scatter(points[:, 0], points[:, 1], color=colors[i],
-                                  marker='o', s=5, linewidths=1, label = f"{all_labelers[i]} - ({all_distance[i]:.1f} px)")
-        ax[n_rotuladores].plot(points[:, 0], points[:, 1], color=colors[i], lw=1, alpha = 0.3)
+    for points, labeler, distance, color in zip(all_points, all_labelers, all_distance, all_colors):
+        ax[n_rotuladores].scatter(points[:, 0], points[:, 1], color=color,
+                                  marker='o', s=5, linewidths=1, label=f"{labeler} - ({distance:.1f} px)")
+        ax[n_rotuladores].plot(points[:, 0], points[:, 1], color=color, lw=1, alpha=0.3)
     ax[n_rotuladores].axis("off")
     ax[n_rotuladores].set_title("Sobreposição de Pontos")
-    ax[n_rotuladores].legend()
+    if all_points:
+        ax[n_rotuladores].legend()
 
-    plt.tight_layout()
-    if output_folder:
-        plt.savefig(os.path.join(output_folder, video_frame + ".png"))
-    plt.show()
-
+    fig.tight_layout()
+    _finish_coherence_figure(fig, video_frame, output_folder, show)
     return
 
 # Visualização Marcações de Máscaras
-def plot_coherence_masks(df_video_frame, video_folder, output_dir = "", alpha=0.4):
+def plot_coherence_masks(df_video_frame, video_folder, output_dir="", alpha=0.4, show=True):
+    """
+    Uma figura por frame: um painel por rotulador e um painel com a sobreposição.
+    ``output_dir``: se informado, salva ``<output_dir>/<video_frame>.png`` (cria a pasta).
+    ``show``: exibe a figura; com False ela só é salva (se houver pasta) e fechada.
+    """
+    df_video_frame = df_video_frame.reset_index(drop=True)
     n_rotuladores = df_video_frame.shape[0]
     colors = generate_color_list(n_rotuladores)
 
@@ -243,6 +266,7 @@ def plot_coherence_masks(df_video_frame, video_folder, output_dir = "", alpha=0.
 
     all_masks = []
     all_labelers = []
+    all_colors = []
 
     for i in range(n_rotuladores):
         df_rotulador = df_video_frame.iloc[i]
@@ -254,10 +278,10 @@ def plot_coherence_masks(df_video_frame, video_folder, output_dir = "", alpha=0.
 
             path_label = os.path.join(df_rotulador["file_path"], "Mask.tif")
             mask = cv2.imread(path_label, cv2.IMREAD_UNCHANGED)
-            if mask.ndim == 3:
+            if mask is not None and mask.ndim == 3:
                 mask = cv2.cvtColor(mask, cv2.COLOR_BGR2GRAY)
 
-            if mask.shape[:2] != frame.shape[:2]:
+            if mask is None or mask.shape[:2] != frame.shape[:2]:
                 ax[i].text(frame.shape[1]/2, frame.shape[0]/2, 'FORMATO\nINCORRETO',
                         color='red', fontweight='bold', fontsize=20, ha='center', va='center')
             else:
@@ -270,8 +294,9 @@ def plot_coherence_masks(df_video_frame, video_folder, output_dir = "", alpha=0.
                 ax[i].imshow(mask_rgba)
                 all_masks.append(mask)
                 all_labelers.append(labeler)
+                all_colors.append(colors[i])
         else:
-            ax[i].text(frame.shape[1]/2, frame.shape[0]/2, 'SEM MÁSCARA', 
+            ax[i].text(frame.shape[1]/2, frame.shape[0]/2, 'SEM MÁSCARA',
                        color='red', fontweight='bold', fontsize=20, ha='center', va='center')
 
         ax[i].axis("off")
@@ -279,19 +304,148 @@ def plot_coherence_masks(df_video_frame, video_folder, output_dir = "", alpha=0.
 
     # Plot Geral
     ax[n_rotuladores].imshow(frame, cmap='gray')
-    for i, mask in enumerate(all_masks):
+    for mask, color in zip(all_masks, all_colors):
         mask_rgba = np.zeros((*mask.shape, 4))
-        rgb = plt.cm.colors.to_rgb(colors[i])
-        mask_rgba[..., :3] = rgb
+        mask_rgba[..., :3] = plt.cm.colors.to_rgb(color)
         mask_rgba[..., 3] = (mask > 0) * alpha
-        ax[n_rotuladores].imshow(mask_rgba, label=all_labelers[i])
+        ax[n_rotuladores].imshow(mask_rgba)
+    if all_masks:
+        ax[n_rotuladores].legend(handles=[mpatches.Patch(color=c, alpha=alpha, label=l)
+                                          for c, l in zip(all_colors, all_labelers)])
 
     ax[n_rotuladores].axis("off")
     ax[n_rotuladores].set_title("Sobreposição de Máscaras")
 
-    if output_dir:
-        plt.savefig(os.path.join(output_dir,video_frame + ".png"))
-    plt.show()
+    fig.tight_layout()
+    _finish_coherence_figure(fig, video_frame, output_dir, show)
+
+
+# Normaliza None / valor único / lista de ids para lista de strings
+def _as_id_list(values):
+    if values is None:
+        return None
+    if isinstance(values, (str, int, np.integer)):
+        values = [values]
+    return [str(int(v)) if isinstance(v, (int, np.integer)) else str(v).strip() for v in values]
+
+
+def _id_sort_key(video_frame):
+    video_id, frame_id = video_frame[1:].split("_f")
+    return (int(video_id), int(frame_id))
+
+
+# Visualização em lote das anotações de um mesmo frame
+def plot_coherence_batch(
+    video_frame_metadata_df,
+    videos_dir,
+    label_type="point",
+    videos=None,
+    frames=None,
+    batches=None,
+    output_folder=None,
+    max_tela=50,
+):
+    """
+    Plota a comparação entre rotuladores (``plot_coherence_points`` ou
+    ``plot_coherence_masks``) para uma seleção de frames atribuídos.
+
+    Seleção
+    -------
+    videos, frames : None, um id (int ou str) ou uma lista de ids.
+        - ``videos=None, frames=None``: todos os frames atribuídos.
+        - ``videos`` definido, ``frames=None``: todos os frames atribuídos desses vídeos.
+        - ``videos`` e ``frames`` definidos: os pares vídeo × frame que existem entre os
+          frames atribuídos; os pares inexistentes são listados num aviso.
+        - ``videos=None`` com ``frames`` definido: erro (um mesmo número de frame
+          aparece em vários vídeos).
+    batches : None, um batch ou uma lista de batches.
+        Filtro adicional, aplicado junto com ``videos``/``frames``.
+
+    Saída
+    -----
+    label_type : "point" ou "mask".
+    output_folder : None ou pasta.
+        Se informada, salva **todos** os frames da seleção em
+        ``<output_folder>/batch-<batch>/<video_frame>.png``.
+    max_tela : int ou None.
+        Máximo de frames exibidos no notebook (com ou sem ``output_folder``).
+        Se a seleção for maior, exibe os primeiros (ordem vídeo, frame) e avisa antes.
+        ``None`` exibe todos.
+
+    Retorna
+    -------
+    DataFrame com os frames selecionados (``video_frame``, ``video_id``, ``frame_id``, ``batch``).
+    """
+    if label_type not in ("point", "mask"):
+        raise ValueError(f"label_type deve ser 'point' ou 'mask', recebido: {label_type!r}")
+
+    videos = _as_id_list(videos)
+    frames = _as_id_list(frames)
+    batches = _as_id_list(batches)
+
+    if videos is None and frames is not None:
+        raise ValueError("frames exige videos: o mesmo número de frame aparece em vários vídeos. "
+                         "Informe também o(s) vídeo(s).")
+
+    df_meta = video_frame_metadata_df.astype({"video_id": str, "frame_id": str, "batch": str})
+    df_frames = df_meta[["video_frame", "video_id", "frame_id", "batch"]].drop_duplicates("video_frame")
+
+    # ── Seleção por vídeo / frame ────────────────────────────────────────────
+    if videos is not None:
+        sem_frames = sorted(set(videos) - set(df_frames["video_id"]), key=int)
+        if sem_frames:
+            print(f"Aviso: vídeo(s) sem frames atribuídos: {sem_frames}")
+
+        if frames is None:
+            df_frames = df_frames[df_frames["video_id"].isin(videos)]
+        else:
+            pares = {f"v{v}_f{f}" for v in videos for f in frames}
+            existentes = set(df_frames["video_frame"])
+            inexistentes = sorted(pares - existentes, key=_id_sort_key)
+            if inexistentes:
+                print(f"Aviso: {len(inexistentes)} par(es) vídeo × frame não foram separados para anotação "
+                      f"e serão ignorados: {inexistentes[:20]}{' ...' if len(inexistentes) > 20 else ''}")
+            df_frames = df_frames[df_frames["video_frame"].isin(pares)]
+
+    # ── Filtro por batch ─────────────────────────────────────────────────────
+    if batches is not None:
+        df_frames = df_frames[df_frames["batch"].isin(batches)]
+
+    df_frames = (df_frames
+                 .assign(_ordem=df_frames["video_frame"].map(_id_sort_key))
+                 .sort_values("_ordem")
+                 .drop(columns="_ordem")
+                 .reset_index(drop=True))
+
+    n_total = len(df_frames)
+    if n_total == 0:
+        print("Nenhum frame atende à seleção. Nada a plotar.")
+        return df_frames
+
+    n_tela = n_total if max_tela is None else min(n_total, max_tela)
+
+    # ── Avisos antes de começar ──────────────────────────────────────────────
+    print(f"Frames selecionados: {n_total} ({'pontos' if label_type == 'point' else 'máscaras'})")
+    if n_tela < n_total:
+        print(f"Aviso: a seleção tem {n_total} frames, mas o máximo na tela é {max_tela}: "
+              f"serão exibidos os {n_tela} primeiros. "
+              + ("Todos serão salvos em output_folder." if output_folder
+                 else "Use output_folder para salvar todos ou aumente max_tela."))
+    if output_folder:
+        print(f"Salvando todos os {n_total} frames em {output_folder}/batch-<batch>/")
+
+    plot_fn = plot_coherence_points if label_type == "point" else plot_coherence_masks
+    n_plotar = n_total if output_folder else n_tela
+    iterador = df_frames.head(n_plotar).itertuples(index=False)
+    if output_folder:
+        iterador = tqdm(iterador, total=n_plotar, desc="Frames salvos")
+
+    for i, row in enumerate(iterador):
+        df_video_frame = df_meta.loc[df_meta["video_frame"] == row.video_frame].reset_index(drop=True)
+        pasta = os.path.join(output_folder, f"batch-{row.batch}") if output_folder else ""
+        plot_fn(df_video_frame, videos_dir, pasta, show=i < n_tela)
+
+    return df_frames
 
 
 # Métricas para Pontos em um mesmo frame
