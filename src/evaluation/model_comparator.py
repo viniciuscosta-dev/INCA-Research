@@ -414,90 +414,113 @@ class ModelComparator:
                              edgecolor=color, linewidth=2))
         ax.plot(*mean, marker="X", color=color, markersize=9, markeredgecolor="black", zorder=5)
 
-    def plot_axis_errors(self, conjunto="comum", ref_size=(1024, 1024), referencial="imagem",
-                         thresholds=(5, 10, 20), limite_percentil=99):
-        """Para cada keypoint: nuvem de erros (dx, dy) e boxplot de |dx| e |dy| lado a lado.
+    @staticmethod
+    def compact_label(path):
+        """Rótulo curto de duas linhas (arquitetura / loss + detalhes) para eixos pequenos."""
+        parts = [l.split(": ", 1)[-1] for l in ModelComparator.format_model_label(path).strip().split("\n")]
+        return parts[0] + "\n" + " | ".join(parts[1:])
 
-        Esquerda: cada ponto é um frame, a anotação fica na origem. Círculos nos limiares
-        de `thresholds` (px); elipse de covariância de 95% e "X" no erro médio (viés)
-        de cada modelo. O eixo vertical é invertido para ficar como na imagem
-        (predição abaixo da anotação aparece abaixo).
-        Direita: |erro| em cada eixo por modelo, para comparar os eixos diretamente.
-        Os limites da nuvem cobrem o percentil `limite_percentil` dos erros; pontos
-        fora ficam de fora do quadro (a contagem aparece no título).
-        """
-        a, b = self._axis_names(referencial)
-        unit = self._unit(ref_size)
-        models = list(self.results)
-        errors = {m: self.axis_errors(m, conjunto, ref_size, referencial) for m in models}
-        n_kpts = len(next(iter(errors.values())))
+    def _draw_error_cloud(self, ax, errors, models, axis_names, unit, lim, thresholds, title):
+        """Nuvem de erros de um keypoint: pontos, círculos de limiar, elipse de 95% e viés."""
         cmap = plt.get_cmap("tab10")
-        axis_colors = {a: "#457B9D", b: "#E9A23B"}
+        for t in thresholds:
+            ax.add_patch(Circle((0, 0), t, fill=False, linestyle=":", color="gray", linewidth=0.8))
+            ax.annotate(f"{t}px", (t * 0.7071, -t * 0.7071), color="gray", fontsize=7)
+        ax.axhline(0, color="gray", linewidth=0.6)
+        ax.axvline(0, color="gray", linewidth=0.6)
+        n_out = 0
+        for i, m in enumerate(models):
+            err = errors[m]
+            color = cmap(i % 10)
+            ax.scatter(err[:, 0], err[:, 1], s=5, alpha=0.3, color=color, linewidths=0)
+            self._covariance_ellipse(err, color, ax)
+            n_out += int((np.abs(err) > lim).any(axis=1).sum())
+        ax.set_xlim(-lim, lim)
+        ax.set_ylim(lim, -lim)          # invertido: como na imagem
+        ax.set_aspect("equal")
+        ax.set_xlabel(f"erro {axis_names[0]} ({unit})", fontsize=8)
+        ax.set_ylabel(f"erro {axis_names[1]} ({unit})", fontsize=8)
+        ax.tick_params(labelsize=7)
+        fora = f"\n{n_out} pontos fora do quadro" if n_out else ""
+        ax.set_title(title + fora, fontsize=10)
+        ax.grid(True, alpha=0.2)
 
-        fig, axes = plt.subplots(n_kpts, 2, figsize=(17, 7.5 * n_kpts),
-                                 gridspec_kw={"width_ratios": [1, 1.15]}, squeeze=False)
-        for k in range(n_kpts):
+    def _draw_axis_boxplot(self, ax, errors, models, axis_names, unit, xmax, title):
+        """|erro| de cada eixo, lado a lado por modelo (primeiro modelo no topo)."""
+        cmap = plt.get_cmap("tab10")
+        axis_colors = ["#457B9D", "#E9A23B"]
+        data, positions, colors = [], [], []
+        for i, m in enumerate(models):
+            base = (len(models) - 1 - i) * 1.6
+            for j, offset in enumerate([0.3, -0.3]):
+                data.append(np.abs(errors[m][:, j]))
+                positions.append(base + offset)
+                colors.append(axis_colors[j])
+        bp = ax.boxplot(data, positions=positions, vert=False, patch_artist=True, widths=0.5,
+                        flierprops={"markersize": 2, "alpha": 0.4})
+        for patch, c in zip(bp["boxes"], colors):
+            patch.set_facecolor(c)
+            patch.set_alpha(0.8)
+        for median in bp["medians"]:
+            median.set(color="black", linewidth=1.2)
+        ax.set_yticks([(len(models) - 1 - i) * 1.6 for i in range(len(models))])
+        ax.set_yticklabels([self.compact_label(m) for m in models], fontsize=7)
+        for i, tick in enumerate(ax.get_yticklabels()):
+            tick.set_color(cmap(i % 10))         # mesma cor do modelo na nuvem
+        ax.set_xlim(0, xmax)
+        ax.set_xlabel(f"|erro| ({unit})", fontsize=8)
+        ax.tick_params(axis="x", labelsize=7)
+        ax.set_title(title, fontsize=10)
+        ax.legend(handles=[plt.Rectangle((0, 0), 1, 1, color=c, alpha=0.8) for c in axis_colors],
+                  labels=[f"|{n}|" for n in axis_names], loc="lower right", fontsize=7)
+        ax.grid(True, axis="x", alpha=0.3)
+
+    def plot_axis_errors(self, conjunto="comum", ref_size=(1024, 1024), keypoints=None,
+                         thresholds=(5, 10, 20), limite_percentil=99, figsize=(13, 9)):
+        """Um painel por keypoint com o erro nos dois referenciais lado a lado.
+
+        Colunas: referencial da imagem (x, y) | referencial da coluna (transversal,
+        longitudinal em relação à reta C2→C4 da anotação).
+        Linha de cima: nuvem de erros — cada ponto é um frame, a anotação fica na origem;
+        círculos nos limiares de `thresholds` (px), elipse de covariância de 95% e "X" no
+        erro médio (viés) de cada modelo. O eixo vertical segue a imagem (predição abaixo
+        da anotação aparece abaixo; na coluna, deslocada em direção à C4).
+        Linha de baixo: |erro| de cada eixo por modelo.
+        As duas nuvens e os dois boxplots usam a mesma escala, para comparar os referenciais.
+        Os limites cobrem o percentil `limite_percentil` dos erros.
+        """
+        models = list(self.results)
+        refs = ["imagem", "coluna"]
+        errors = {ref: {m: self.axis_errors(m, conjunto, ref_size, ref) for m in models} for ref in refs}
+        n_kpts = len(errors["imagem"][models[0]])
+        keypoints = range(n_kpts) if keypoints is None else keypoints
+        unit = self._unit(ref_size)
+        cmap = plt.get_cmap("tab10")
+
+        for k in keypoints:
             name = _KEYPOINT_NAMES[k] if k < len(_KEYPOINT_NAMES) else f"K{k}"
-            ax_sc, ax_bp = axes[k]
-
-            # --- Nuvem de erros ---
-            all_err = np.concatenate([errors[m][k] for m in models])
+            err_k = {ref: {m: errors[ref][m][k] for m in models} for ref in refs}
+            all_err = np.concatenate([e for ref in refs for e in err_k[ref].values()])
             lim = max(np.percentile(np.abs(all_err), limite_percentil), max(thresholds)) * 1.1
-            n_out = int((np.abs(all_err) > lim).any(axis=1).sum())
-            for t in thresholds:
-                ax_sc.add_patch(Circle((0, 0), t, fill=False, linestyle=":", color="gray", linewidth=1))
-                ax_sc.annotate(f"{t}px", (t * 0.7071, -t * 0.7071), color="gray", fontsize=8)
-            ax_sc.axhline(0, color="gray", linewidth=0.8)
-            ax_sc.axvline(0, color="gray", linewidth=0.8)
-            handles = []
-            for i, m in enumerate(models):
-                err = errors[m][k]
-                color = cmap(i % 10)
-                ax_sc.scatter(err[:, 0], err[:, 1], s=10, alpha=0.35, color=color)
-                self._covariance_ellipse(err, color, ax_sc)
-                handles.append(Line2D([], [], color=color, marker="o", linewidth=2,
-                                      label=self.short_label(m)))
+
+            fig, axes = plt.subplots(2, 2, figsize=figsize,
+                                     gridspec_kw={"height_ratios": [1.35, 1]})
+            for col, ref in enumerate(refs):
+                axis_names = self._axis_names(ref)
+                ref_name = "imagem (x, y)" if ref == "imagem" else "coluna (reta C2→C4)"
+                self._draw_error_cloud(axes[0, col], err_k[ref], models, axis_names, unit, lim,
+                                       thresholds, f"Referencial da {ref_name}")
+                self._draw_axis_boxplot(axes[1, col], err_k[ref], models, axis_names, unit, lim,
+                                        f"|erro| por eixo — {ref_name}")
+
+            handles = [Line2D([], [], color=cmap(i % 10), marker="o", linewidth=2,
+                              label=self.short_label(m)) for i, m in enumerate(models)]
             handles.append(Line2D([], [], color="gray", marker="X", linestyle="none",
                                   markeredgecolor="black", label="erro médio (viés)"))
-            ax_sc.set_xlim(-lim, lim)
-            ax_sc.set_ylim(lim, -lim)          # invertido: como na imagem
-            ax_sc.set_aspect("equal")
-            ax_sc.set_xlabel(f"erro {a} ({unit})")
-            ax_sc.set_ylabel(f"erro {b} ({unit})")
-            fora = f" — {n_out} pontos fora do quadro" if n_out else ""
-            ax_sc.set_title(f"Erro {name}: nuvem e elipse de 95% (teste {conjunto}){fora}", fontsize=12)
-            ax_sc.grid(True, alpha=0.2)
-
-            # --- Boxplot |erro| por eixo ---
-            data, positions, colors = [], [], []
-            for i, m in enumerate(models):
-                base = (len(models) - 1 - i) * 2      # primeiro modelo no topo
-                for j, (axis_name, offset) in enumerate([(a, 0.4), (b, -0.4)]):
-                    data.append(np.abs(errors[m][k][:, j]))
-                    positions.append(base + offset)
-                    colors.append(axis_colors[axis_name])
-            bp = ax_bp.boxplot(data, positions=positions, vert=False, patch_artist=True,
-                               widths=0.7, flierprops={"markersize": 3, "alpha": 0.5})
-            for patch, c in zip(bp["boxes"], colors):
-                patch.set_facecolor(c)
-                patch.set_alpha(0.8)
-            for median in bp["medians"]:
-                median.set(color="black", linewidth=1.5)
-            ax_bp.set_yticks([(len(models) - 1 - i) * 2 for i in range(len(models))])
-            ax_bp.set_yticklabels([self.format_model_label(m) for m in models], fontsize=9)
-            for i, tick in enumerate(ax_bp.get_yticklabels()):
-                tick.set_color(cmap(i % 10))     # mesma cor do modelo na nuvem
-            ax_bp.set_xlabel(f"|erro| ({unit})")
-            ax_bp.set_title(f"|erro| por eixo - {name} (teste {conjunto})", fontsize=12)
-            ax_bp.legend(handles=[plt.Rectangle((0, 0), 1, 1, color=axis_colors[a], alpha=0.8),
-                                  plt.Rectangle((0, 0), 1, 1, color=axis_colors[b], alpha=0.8)],
-                         labels=[f"|{a}|", f"|{b}|"], loc="lower right")
-            ax_bp.grid(True, axis="x", alpha=0.3)
-
-        fig.legend(handles=handles, loc="lower center", ncol=min(len(handles), 3), fontsize=9,
-                   bbox_to_anchor=(0.5, -0.01))
-        plt.tight_layout(rect=(0, 0.04, 1, 1))
-        plt.show()
+            fig.suptitle(f"Erro por eixo — {name} (teste {conjunto})", fontsize=13)
+            fig.legend(handles=handles, loc="lower center", ncol=min(len(handles), 3), fontsize=8)
+            plt.tight_layout(rect=(0, 0.06, 1, 0.97))
+            plt.show()
 
     @classmethod
     def short_label(cls, path):
