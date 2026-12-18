@@ -85,6 +85,10 @@ class TestEvaluator:
             'sample_ids': test_dataset.video_frame_df['video_frame'].astype(str).tolist() if 'video_frame' in test_dataset.video_frame_df else [],
             'patient_ids': test_dataset.video_frame_df['paciente_id'].tolist() if 'paciente_id' in test_dataset.video_frame_df else [],
             'gt_original': [],
+            # Predição (x, y) no frame original e tamanho (largura, altura) do frame,
+            # para o erro por eixo (dx, dy) e para normalizar a uma resolução de referência
+            'pred_original': [],
+            'original_size': [],
             'heatmap_losses': [],
             'roi_losses': [],
             'keypoint_losses': [],
@@ -147,6 +151,8 @@ class TestEvaluator:
             for k in range(num_keypoints):
                 results['keypoint_distances'][k].append(dists_orig[k].item())
             results['gt_original'].append(gt_xy_orig.numpy())
+            results['pred_original'].append(pred_xy_orig.numpy())
+            results['original_size'].append(test_dataset.original_size(idx))
 
             # Confere a suposição de que o transform de teste é só Resize
             gt_xy_input = torch.as_tensor(np.asarray(keypoint), dtype=torch.float32)
@@ -187,6 +193,8 @@ class TestEvaluator:
         results['keypoint_distances'] = [np.array(dist) for dist in results['keypoint_distances']]
         results['keypoint_distances_input'] = [np.array(dist) for dist in results['keypoint_distances_input']]
         results['gt_original'] = np.array(results['gt_original'])
+        results['pred_original'] = np.array(results['pred_original'])
+        results['original_size'] = np.array(results['original_size'], dtype=np.float32)
         # Usamos list comprehension para garantir .cpu().numpy() em cada tensor da lista
         results['keypoint_losses'] = np.array([l.detach().cpu().item() if torch.is_tensor(l) else l for l in results['keypoint_losses']])
         results['heatmap_losses'] = np.array([l.detach().cpu().item() if torch.is_tensor(l) else l for l in results['heatmap_losses']])

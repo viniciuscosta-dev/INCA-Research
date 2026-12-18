@@ -145,6 +145,8 @@ class TwoStageEvaluator:
             "sample_ids":   df_test["video_frame"].astype(str).tolist() if "video_frame" in df_test else [],
             "patient_ids":  df_test["paciente_id"].tolist() if "paciente_id" in df_test else [],
             "gt_original":  [],
+            "pred_original": [],   # (x, y) final no frame original
+            "original_size": [],   # (largura, altura) do frame original
             "keypoint_losses":     [],
             "heatmap_losses":      [],
             "roi_losses":          [],
@@ -205,6 +207,8 @@ class TwoStageEvaluator:
                 results["keypoint_distances_input"][k].append(
                     self.euclidean_distance(gt_kpts[k], pts_final[k]))
             results["gt_original"].append(gt_orig.numpy())
+            results["pred_original"].append(final_orig.numpy())
+            results["original_size"].append(test_dataset_stage1.original_size(idx))
 
             # --- Losses ---
             loss_total, components = loss_calculator.calculate_loss(
@@ -242,6 +246,8 @@ class TwoStageEvaluator:
         results["stage1_distances"]   = [np.array(d) for d in results["stage1_distances"]]
         results["keypoint_distances_input"] = [np.array(d) for d in results["keypoint_distances_input"]]
         results["gt_original"] = np.array(results["gt_original"])
+        results["pred_original"] = np.array(results["pred_original"])
+        results["original_size"] = np.array(results["original_size"], dtype=np.float32)
 
         def _to_np(lst):
             return np.array([v.detach().cpu().item() if torch.is_tensor(v) else v for v in lst])
