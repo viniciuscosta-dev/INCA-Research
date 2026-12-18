@@ -7,6 +7,8 @@ import os
 import kornia
 import torch
 
+from src.paths import get_project_root, resolve_path  # resolve_path reexportado por compatibilidade
+
 
 from src.target.points import get_corners_from_angle, load_points  # reexportados por compatibilidade
 
@@ -25,12 +27,7 @@ def get_script_directory() -> str:
     return script_dir
 
 def get_project_root_directory() -> str:
-    '''Get the root directory of the project: the parent of the src/ folder.
-
-    Does not depend on the repository folder name. Set the INCA_ROOT environment
-    variable to override it (e.g. when data lives outside the source tree).
-    '''
-    from src.paths import get_project_root  # mesma regra, num módulo leve (sem torch)
+    '''Mantida por compatibilidade: use ``src.paths.get_project_root()``.'''
     return str(get_project_root())
 
 def get_script_relative_path(relative_path: str) -> str:
@@ -43,14 +40,6 @@ def resolve_dataframe_path(row:pd.DataFrame):
     row.frame_path = resolve_path(row.frame_path)
     row.target_dir = resolve_path(row.target_dir)
     return row
-
-def resolve_path(path: str) -> str:
-    root = get_project_root_directory()
-    # Aceita caminhos salvos no Windows ("..\\data\\videos") ou no Linux ("../data/videos")
-    clean = path.replace("\\", "/")
-    while clean.startswith("../"):
-        clean = clean[3:]
-    return os.path.normpath(os.path.join(root, clean))
 
 def avalia_status_GPU():
     print("\n" + "="*50)

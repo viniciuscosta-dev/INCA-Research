@@ -1,4 +1,4 @@
-from src.utils import get_project_root_directory
+from src.paths import get_project_root
 import pandas as pd
 import os
 
@@ -90,7 +90,7 @@ def save_patients_metadata_to_csv(patients_metadata_df: pd.DataFrame, filename: 
     relative_metadata_dir = 'data/metadados/'
 
     if output_dir is None:
-        root_dir = get_project_root_directory()
+        root_dir = str(get_project_root())
         output_dir = os.path.join(root_dir, relative_metadata_dir)
 
     # Ensure the output directory exists
@@ -117,7 +117,7 @@ def load_patients_metadata_from_csv(path=None, filename: str = 'patients_metadat
 
     if path is None:
         if input_dir is None:
-            root_dir = get_project_root_directory()
+            root_dir = str(get_project_root())
             input_dir = os.path.join(root_dir, relative_metadata_dir)
 
         # Construct the full path to the CSV file

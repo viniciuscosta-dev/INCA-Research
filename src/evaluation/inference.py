@@ -31,7 +31,7 @@ def display_inference(path_config: str):
                     checkpoint_path=checkpoint_path,
                     metrics_path=metrics_path,
                     fold_number = fold_number,
-                    output_dir=f"figs\\{config.model_name}\\fold{fold_number}"
+                    output_dir=str(Path("figs") / config.model_name.replace("\\", "/") / f"fold{fold_number}")
                 )
 
 def evaluate_model_on_test(

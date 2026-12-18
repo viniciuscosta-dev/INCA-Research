@@ -30,6 +30,19 @@ def get_project_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def resolve_path(path: str) -> str:
+    """
+    Caminho absoluto a partir de um caminho relativo à raiz do repositório.
+
+    Aceita caminhos salvos no Windows (``..\\data\\videos``) ou no Linux
+    (``../data/videos``).
+    """
+    clean = str(path).replace("\\", "/")
+    while clean.startswith("../"):
+        clean = clean[3:]
+    return os.path.normpath(os.path.join(get_project_root(), clean))
+
+
 def set_project_root() -> Path:
     """
     Muda o diretório de trabalho para a raiz do repositório e a devolve.

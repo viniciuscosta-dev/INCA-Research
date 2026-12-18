@@ -6,7 +6,7 @@ from pathlib import Path
 class CheckpointManager:
     """Gerencia salvamento e carregamento de checkpoints"""
     def __init__(self, checkpoint_dir: Path, fold: int):
-        self.checkpoint_dir = checkpoint_dir
+        self.checkpoint_dir = Path(checkpoint_dir)
         self.fold = fold
         self.best_loss = float('inf')
 
@@ -17,7 +17,9 @@ class CheckpointManager:
         epoch: int,
         val_loss: float,
         train_loss: float,
-        is_best: bool = False
+        is_best: bool = False,
+        selection_metric: str = "val_loss",
+        selection_value: float | None = None,
     ):
         """Salva checkpoint do modelo"""
         checkpoint = {
@@ -26,7 +28,9 @@ class CheckpointManager:
             'optimizer_state_dict': optimizer.state_dict(),
             'val_loss': val_loss,
             'train_loss': train_loss,
-            'fold': self.fold
+            'fold': self.fold,
+            'selection_metric': selection_metric,
+            'selection_value': val_loss if selection_value is None else selection_value,
         }
 
         # Salva checkpoint da última época
@@ -38,7 +42,7 @@ class CheckpointManager:
             best_path = self.checkpoint_dir / f"fold_{self.fold}_best.pth"
             torch.save(checkpoint, best_path)
             self.best_loss = val_loss
-            print(f"✓ Melhor modelo salvo (val_loss: {val_loss:.4f})")
+            print(f"✓ Melhor modelo salvo ({selection_metric}: {checkpoint['selection_value']:.4f})")
 
     def load_checkpoint(self, model: nn.Module, optimizer: optim.Optimizer, best: bool = True):
         """Carrega checkpoint"""
@@ -53,5 +57,7 @@ class CheckpointManager:
         model.load_state_dict(checkpoint['model_state_dict'])
         optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
 
-        print(f"✓ Checkpoint carregado: epoch {checkpoint['epoch']}, val_loss: {checkpoint['val_loss']:.4f}")
+        metric = checkpoint.get('selection_metric', 'val_loss')
+        value = checkpoint.get('selection_value', checkpoint['val_loss'])
+        print(f"✓ Checkpoint carregado: epoch {checkpoint['epoch']}, {metric}: {value:.4f}")
         return checkpoint

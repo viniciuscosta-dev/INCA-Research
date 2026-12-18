@@ -25,17 +25,26 @@ def cross_validate(
     k = config.n_folds
     results = {
         'fold_losses': [],
+        'fold_distances': [],
         'fold_histories': [],
         'best_fold': None,
         'best_loss': float('inf')
     }
 
     # Aplicação de Offline Augmentation (Caso Requisitado)
+    # Cada fold é aumentado separadamente; o de validação nunca é usado aumentado.
+    # Com offline_include_original, cada fold aumentado já contém as imagens reais.
     if config.offline_augmentation:
-        folds_aug = generate_offline_dataset(config.list_df_folds,
-                                         transform=config.transform_augmentation,
-                                         save_dir=config.augmentation_dir,
-                                         n_aug=config.n_aug)
+        folds_aug, aug_dirs = generate_offline_dataset(
+            config.list_df_folds,
+            transform=config.transform_augmentation,
+            save_dir=config.augmentation_dir,
+            n_aug=config.n_aug,
+            seed=getattr(config, "seed", 42),
+            include_original=getattr(config, "offline_include_original", True),
+            return_dirs=True,
+        )
+        config.augmentation_cache_dirs = aug_dirs
 
     for i in range(k):
         print(f"\n{'='*50}")
@@ -89,13 +98,14 @@ def cross_validate(
         )
 
         # Validação final
-        final_val_loss, _ = validate(
+        final_val_loss, final_components = validate(
             model, val_loader,
             LossCalculator(config, model),
             config
         )
 
         results['fold_losses'].append(final_val_loss)
+        results['fold_distances'].append(final_components['distance_px'])
         results['fold_histories'].append(history)
 
         # Atualiza melhor fold
@@ -124,6 +134,8 @@ def cross_validate(
         json.dump({
             'fold_histories': results['fold_histories'],
             'fold_losses': results['fold_losses'],
+            'fold_distances': results['fold_distances'],
+            'selection_metric': getattr(config, 'selection_metric', 'distance_px'),
             'mean_loss': results['mean_loss'],
             'std_loss': results['std_loss'],
             'best_fold': results['best_fold'],

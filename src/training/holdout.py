@@ -26,6 +26,7 @@ def holdout(
     model_kwargs = config.model_kwargs or {}
     results = {
         'fold_losses': [],          # Aceitamos essa nomeclatura por enquanto só pra ficar igual ao cross_validation
+        'fold_distances': [],
         'fold_histories': [],
         'best_fold': None,
         'best_loss': float('inf')
@@ -34,16 +35,23 @@ def holdout(
     # Garante que tem lugar para salvar os checkpoints de treino:
     config.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
-    # Salvando configurações para criação/treinamento do modelo
-    with open(os.path.join(config.checkpoint_dir,'config.pkl'), 'wb') as f:
-        pickle.dump(config, f)
-
     # Aplicação de Offline Augmentation (Caso Requisitado)
     if config.offline_augmentation:
-        df_train = generate_offline_dataset([df_train],
-                                            transform=config.transform_augmentation,
-                                            save_dir=config.augmentation_dir,
-                                            n_aug=5)[0]
+        list_df_aug, aug_dirs = generate_offline_dataset(
+            [df_train],
+            transform=config.transform_augmentation,
+            save_dir=config.augmentation_dir,
+            n_aug=config.n_aug,
+            seed=getattr(config, "seed", 42),
+            include_original=getattr(config, "offline_include_original", True),
+            return_dirs=True,
+        )
+        df_train = list_df_aug[0]
+        config.augmentation_cache_dirs = aug_dirs
+
+    # Salvando configurações para criação/treinamento do modelo (já com as pastas da augmentation)
+    with open(os.path.join(config.checkpoint_dir,'config.pkl'), 'wb') as f:
+        pickle.dump(config, f)
 
     train_set = config.dataset_class(df_train, config.output_dim, config.transform_train, sigma_heatmap = config.sigma_heatmap)
     val_set = config.dataset_class(df_val, config.output_dim, config.transform_validation, sigma_heatmap = config.sigma_heatmap)
@@ -76,7 +84,7 @@ def holdout(
     )
 
     # Validação final
-    final_val_loss, _ = validate(
+    final_val_loss, final_components = validate(
         model,
         val_loader,
         LossCalculator(config, model),
@@ -84,6 +92,7 @@ def holdout(
     )
 
     results['fold_losses'].append(final_val_loss)
+    results['fold_distances'].append(final_components['distance_px'])
     results['fold_histories'].append(history)
 
     # Atualiza melhor fold - Desnecessário, mas tudo bem...
@@ -91,7 +100,7 @@ def holdout(
         results['best_loss'] = final_val_loss
         results['best_fold'] = 1
 
-    print(f"\nLoss Final: {final_val_loss:.4f}")
+    print(f"\nLoss Final: {final_val_loss:.4f} | Distância Final: {final_components['distance_px']:.2f}px")
 
     # Estatísticas finais
     results['mean_loss'] = np.mean(results['fold_losses'])
@@ -109,6 +118,8 @@ def holdout(
         json.dump({
             'fold_histories': results['fold_histories'],
             'fold_losses': results['fold_losses'],
+            'fold_distances': results['fold_distances'],
+            'selection_metric': getattr(config, 'selection_metric', 'distance_px'),
             'mean_loss': results['mean_loss'],
             'std_loss': results['std_loss'],
             'best_fold': results['best_fold'],

@@ -1,7 +1,7 @@
 from src.data_extraction.patients import load_patients_metadata_from_csv
 from src.data_extraction.labels import get_label_metadata
 from src.data_extraction.attributions import get_attributions_metadata
-from src.utils import get_project_root_directory
+from src.paths import get_project_root
 
 import os
 from typing import Optional
@@ -368,7 +368,7 @@ def save_video_frame_metadata_to_csv(video_frame_df: pd.DataFrame, filename: str
     relative_metadata_dir = 'data/metadados/'
     
     if output_dir is None:
-        root_dir = get_project_root_directory()
+        root_dir = str(get_project_root())
         relative_metadata_dir = relative_metadata_dir.replace("..\\", "").replace("../", "")
         output_dir = os.path.join(root_dir, relative_metadata_dir)
 
@@ -388,7 +388,7 @@ def load_video_frame_metadata_from_csv(path=None, filename: str = 'video_frame_m
 
     if path is None:
         if input_dir is None:
-            root_dir = get_project_root_directory()
+            root_dir = str(get_project_root())
             relative_metadata_dir = relative_metadata_dir.replace("..\\", "").replace("../", "")
             input_dir = os.path.join(root_dir, relative_metadata_dir)
 

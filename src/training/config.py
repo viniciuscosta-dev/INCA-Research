@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.dataset.split_data import split_data_k_fold
+from src.paths import get_project_root
 from src.utils import (modify_input,
                        custom_collate_fn,
-                       get_project_root_directory,
                        resolve_dataframe_path,
                        load_points)
 
@@ -42,6 +42,8 @@ class TrainingConfig:
     transform_augmentation: A.Compose | None = None
     augmentation_dir: str|bool = False
     n_aug: int = 5
+    offline_include_original: bool = True   # treina com as imagens reais + as aumentadas
+    seed: int = 42                          # semente da offline augmentation
 
     output_dim: tuple[int] = (256, 256)
     modify_input_fn: Callable|None = modify_input
@@ -61,12 +63,17 @@ class TrainingConfig:
     predict_roi: bool = True
     width: None|int = None
 
+    # Critério da melhor época (checkpoint "best" e early stopping):
+    # "distance_px" (distância média dos keypoints na validação) ou "val_loss"
+    selection_metric: str = "distance_px"
+
     # Definidos no __post_init__
     model_name: str = field(init=False)
     checkpoint_dir: str = field(init=False)
     list_df_folds: list[pd.DataFrame] = field(init=False)
     df_test: pd.DataFrame = field(init=False)
     id_experiment: int = field(init=False)
+    augmentation_cache_dirs: list[str] = field(init=False, default_factory=list)
 
 
     def __post_init__(self):
@@ -77,8 +84,7 @@ class TrainingConfig:
         self.criterion_keypoints = self.criterion_keypoints  if self.criterion_keypoints  is not None else nn.MSELoss()
 
         # Data frame - Conjunto de Teste e Folds
-        root = get_project_root_directory()
-        final_path_dataframe = os.path.join(root, self.path_dataframe)
+        final_path_dataframe = get_project_root() / self.path_dataframe
         video_frame_df = pd.read_csv(final_path_dataframe)
         video_frame_df = video_frame_df.apply(resolve_dataframe_path, axis = 1)
         video_frame_df["keypoints"] = video_frame_df["target_dir"].apply(load_points)
@@ -88,12 +94,11 @@ class TrainingConfig:
         # ID do experimento
         self.id_experiment = f"{int(datetime.now().timestamp())}"
 
-        # Nome do modelo
-        if self.width == None:
-            self.model_name = f"{self.model_class.__name__}\\{self.criterion_heatmap.__class__.__name__}_{str(self.epochs)}ep\\{self.id_experiment}"
-        else:
-            self.model_name = f"{self.model_class.__name__}\\{self.criterion_heatmap.__class__.__name__}_{str(self.epochs)}ep_{str(self.width)}W\\{self.id_experiment}"
+        # Nome do modelo (com "/", independente do sistema operacional)
+        details = f"{self.criterion_heatmap.__class__.__name__}_{self.epochs}ep"
+        if self.width is not None:
+            details += f"_{self.width}W"
+        self.model_name = f"{self.model_class.__name__}/{details}/{self.id_experiment}"
 
-        # Checkpoint dos Modelos
-        self.checkpoint_dir = f"data\\model_weights\\{self.model_name}"
-        self.checkpoint_dir = Path(self.checkpoint_dir)
+        # Checkpoint dos Modelos (relativo à raiz do projeto)
+        self.checkpoint_dir = Path("data") / "model_weights" / self.model_name

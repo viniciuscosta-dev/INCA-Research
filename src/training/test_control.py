@@ -1,8 +1,10 @@
 import pandas as pd
 import os
 from datetime import datetime
+from pathlib import Path
 
 from src.training.config import TrainingConfig
+from src.training.train_fold import best_epoch_info
 
 
 def att_test_control(val_type: str,
@@ -17,10 +19,9 @@ def att_test_control(val_type: str,
     history (list[dict]): Dados de treino de cada época
     config (TrainingConfig): Configurações do Teste"""
 
-    # Localizar os componentes da MELHOR ÉPOCA dentro do history retornado
-    val_losses_history = [epoch_data["val_loss"] for epoch_data in history]
-    best_epoch_idx = val_losses_history.index(min(val_losses_history))
-    best_epoch_data = history[best_epoch_idx]
+    # Localizar os componentes da MELHOR ÉPOCA (mesmo critério usado no treino)
+    selection_metric = getattr(config, "selection_metric", "distance_px")
+    best_epoch_data = best_epoch_info(history, selection_metric)
 
     # Capturar transformações de aumento de dados (se houver) de forma amigável
     train_transforms = [t.__class__.__name__ for t in config.transform_train] if config.transform_train else ["None"]
@@ -38,6 +39,10 @@ def att_test_control(val_type: str,
         "Qtd Imagens Treino": [len(df_train)],
         "Resolução Input": [f"{config.output_dim[0]}x{config.output_dim[1]}"],
         "Augmentation Tipo": [aug_status],
+        "Inclui Imagens Reais": [getattr(config, "offline_include_original", None) if config.offline_augmentation else None],
+        "Qtd Aumentos (n_aug)": [config.n_aug if config.offline_augmentation else None],
+        "Seed": [getattr(config, "seed", None)],
+        "Pasta Augmentation": [", ".join(getattr(config, "augmentation_cache_dirs", []) or [])],
         "Transforms Aplicadas": [", ".join(train_transforms)],
 
         # Hiperparâmetros (Vindos da sua classe TrainingConfig)
@@ -52,18 +57,21 @@ def att_test_control(val_type: str,
         "Loss Keypoints": [f"{config.criterion_keypoints}"],
 
         # Melhores Métricas Obtidas (Baseadas na Época Selecionada)
+        "Critério de Seleção": [selection_metric],
         "Best Epoch": [best_epoch_data["epoch"]],
+        "Best Val Distância (px)": [best_epoch_data["val_components"].get("distance_px")],
         "Final Val Loss Total": [best_epoch_data["val_loss"]],
         "Final Train Loss Total": [best_epoch_data["train_loss"]],
         "Best ROI Val Loss": [best_epoch_data["val_components"]["roi"]],
         "Best Heatmap Val Loss": [best_epoch_data["val_components"]["heatmap"]],
         "Best Penalty Val Loss": [best_epoch_data["val_components"]["penalty"]],
+        "Best Keypoints Val Loss": [best_epoch_data["val_components"]["keypoints"]],
 
         # Rastreabilidade
         "Caminho Checkpoint": [os.path.abspath(config.checkpoint_dir)]
     }
 
-    test_control_path = r"data\\model_weights\\test_control.xlsx"
+    test_control_path = Path("data") / "model_weights" / "test_control.xlsx"
     dfNewTest = pd.DataFrame(excel_row_data)
     if os.path.exists(test_control_path):
         dfTestControl = pd.read_excel(test_control_path)

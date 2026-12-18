@@ -11,10 +11,10 @@ Requisito: huggingface_hub instalado e compatível com timm==0.9.16
 import os
 
 from src.models.models_sota.rtmpose.rtmpose import download_rtmpose_backbone_weights
-from src.utils import get_project_root_directory
+from src.paths import get_project_root
 
 
 if __name__ == "__main__":
     # Salva sempre em <raiz do projeto>/data/model_weights, de onde quer que seja chamado
-    save_path = os.path.join(get_project_root_directory(), 'data', 'model_weights', 'RTMPose', 'model_rtmpose_coco.pth')
+    save_path = str(get_project_root() / 'data' / 'model_weights' / 'RTMPose' / 'model_rtmpose_coco.pth')
     download_rtmpose_backbone_weights(save_path)

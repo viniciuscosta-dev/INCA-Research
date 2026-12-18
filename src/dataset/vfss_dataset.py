@@ -2,6 +2,7 @@ import os
 import pandas as pd
 import numpy as np
 import cv2
+from PIL import Image
 import matplotlib.pyplot as plt
 import albumentations as A
 
@@ -32,6 +33,28 @@ class VFSSImageDataset():
         self.output_dim = output_dim
         self.transform = transform
         self.video_frame_list = self.video_frame_df.to_dict('records')
+        self._original_sizes = {}
+
+    def original_size(self, idx: int) -> tuple[int, int]:
+        """(largura, altura) do frame original, lida só do cabeçalho do arquivo."""
+        if idx not in self._original_sizes:
+            with Image.open(self.video_frame_list[idx]['frame_path']) as img:
+                self._original_sizes[idx] = img.size
+        return self._original_sizes[idx]
+
+    def scale_to_original(self, idx: int) -> tuple[float, float]:
+        """(sx, sy) que levam coordenadas do espaço da rede (output_dim) para o frame original.
+
+        Vale quando o transform de validação/teste é só Resize (sem crop ou pad),
+        que é o caso de transform_validation em todos os experimentos.
+        """
+        w_orig, h_orig = self.original_size(idx)
+        h_out, w_out = self.output_dim
+        return w_orig / w_out, h_orig / h_out
+
+    def original_keypoints(self, idx: int) -> np.ndarray:
+        """Keypoints da anotação original, (K, 2) em (x, y) no frame original."""
+        return np.asarray(self.video_frame_list[idx]['keypoints'], dtype=np.float32)
 
     # No seu __getitem__, altere o carregamento inicial para isto:
     def __getitem__(self, idx:int):

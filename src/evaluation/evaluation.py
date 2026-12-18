@@ -8,6 +8,7 @@ from scipy.stats import pearsonr
 
 from src.training.config import TrainingConfig
 from src.training.loss import LossCalculator
+from src.training.train_fold import best_epoch_info
 
 class TestEvaluator:
     """Avalia modelo no conjunto de teste e gera visualizações"""
@@ -77,7 +78,13 @@ class TestEvaluator:
         num_keypoints = self.model_kwargs['num_keypoints'] if 'num_keypoints' in self.model_kwargs else 2
 
         results = {
+            # Distâncias em pixels do FRAME ORIGINAL, contra a anotação original
             'keypoint_distances': [[] for _ in range(num_keypoints)],
+            # Mesmas distâncias no espaço de entrada da rede (output_dim), para referência
+            'keypoint_distances_input': [[] for _ in range(num_keypoints)],
+            'sample_ids': test_dataset.video_frame_df['video_frame'].astype(str).tolist() if 'video_frame' in test_dataset.video_frame_df else [],
+            'patient_ids': test_dataset.video_frame_df['paciente_id'].tolist() if 'paciente_id' in test_dataset.video_frame_df else [],
+            'gt_original': [],
             'heatmap_losses': [],
             'roi_losses': [],
             'keypoint_losses': [],
@@ -88,6 +95,7 @@ class TestEvaluator:
         }
 
         print(f"\nAvaliando {len(test_dataset)} amostras do conjunto de teste...")
+        max_resize_error = 0.0
 
         for idx in tqdm(range(len(test_dataset)), desc="Avaliando"):
             input_img, keypoint, heatmap, roi = test_dataset[idx]
@@ -124,10 +132,26 @@ class TestEvaluator:
                 pred_points = None
             pred_points = pred_points.to(self.device)
 
-            # Calcula distâncias por keypoint
+            # Distâncias no espaço de entrada (convenção (y, x), como antes)
             for k in range(num_keypoints):
                 dist = self.euclidean_distance(gt_points[k], pred_points[k])
-                results['keypoint_distances'][k].append(dist)
+                results['keypoint_distances_input'][k].append(dist)
+
+            # Distâncias na resolução original: predição (x, y) escalada em x e y
+            # separadamente, contra a anotação original do frame
+            sx, sy = test_dataset.scale_to_original(idx)
+            scale = torch.tensor([sx, sy], dtype=torch.float32)
+            pred_xy_orig = pred_points.flip(-1).float().cpu() * scale
+            gt_xy_orig = torch.from_numpy(test_dataset.original_keypoints(idx)).float()
+            dists_orig = torch.linalg.norm(pred_xy_orig - gt_xy_orig, dim=-1)
+            for k in range(num_keypoints):
+                results['keypoint_distances'][k].append(dists_orig[k].item())
+            results['gt_original'].append(gt_xy_orig.numpy())
+
+            # Confere a suposição de que o transform de teste é só Resize
+            gt_xy_input = torch.as_tensor(np.asarray(keypoint), dtype=torch.float32)
+            max_resize_error = max(max_resize_error,
+                                   torch.linalg.norm(gt_xy_input * scale - gt_xy_orig, dim=-1).max().item())
 
             # Calcula losses — keypoints em (x, y), mesma convenção do treino
             loss_total, components = loss_calculator.calculate_loss(
@@ -154,8 +178,15 @@ class TestEvaluator:
             })
             results['images'].append(input_tensor.squeeze(0).cpu())
 
+        if max_resize_error > 1.0:
+            print(f"⚠ O transform de teste não parece ser só Resize: a anotação escalada difere "
+                  f"da original em até {max_resize_error:.2f}px. As distâncias na resolução original "
+                  f"podem estar incorretas.")
+
         # Converte para arrays
         results['keypoint_distances'] = [np.array(dist) for dist in results['keypoint_distances']]
+        results['keypoint_distances_input'] = [np.array(dist) for dist in results['keypoint_distances_input']]
+        results['gt_original'] = np.array(results['gt_original'])
         # Usamos list comprehension para garantir .cpu().numpy() em cada tensor da lista
         results['keypoint_losses'] = np.array([l.detach().cpu().item() if torch.is_tensor(l) else l for l in results['keypoint_losses']])
         results['heatmap_losses'] = np.array([l.detach().cpu().item() if torch.is_tensor(l) else l for l in results['heatmap_losses']])
@@ -184,13 +215,17 @@ class TestEvaluator:
         dfLossHistory["val_heatmap"] = dfLossHistory["val_components"].apply(lambda x: x["heatmap"])
         dfLossHistory["val_penalty"] = dfLossHistory["val_components"].apply(lambda x: x["penalty"])
 
-        # 3. Identificar a melhor época (menor Val Loss Total)
-        idx_val_min = dfLossHistory["val_loss"].idxmin()
-        min_val_loss = dfLossHistory.iloc[idx_val_min]["val_loss"]
-        best_epoch = dfLossHistory.iloc[idx_val_min]["epoch"]
+        # 3. Identificar a melhor época (critério salvo no treino; históricos antigos usam val_loss)
+        selection_metric = results.get("selection_metric", "val_loss")
+        best_info = best_epoch_info(loss_history, selection_metric)
+        best_epoch = best_info["epoch"]
+        idx_val_min = dfLossHistory.index[dfLossHistory["epoch"] == best_epoch][0]
+        min_val_loss = best_info["val_loss"]
+        best_dist = best_info["val_components"].get("distance_px")
+        dist_str = f", Dist: {best_dist:.2f}px" if best_dist is not None and best_dist == best_dist else ""
 
         fig, axes = plt.subplots(2, 3, figsize=(10, 8))
-        fig.suptitle(f'Evolução das Losses\nMelhor Época Selecionada: {best_epoch} (Val Loss: {min_val_loss:.4f})', 
+        fig.suptitle(f'Evolução das Losses\nMelhor Época Selecionada: {best_epoch} (Val Loss: {min_val_loss:.4f}{dist_str})', 
                         fontsize=14, fontweight='bold')
 
         # Mapeamento para facilitar o loop de plotagem
@@ -348,7 +383,7 @@ class TestEvaluator:
             ax.axvline(median_dist, color='green', linestyle='--', linewidth=2,
                       label=f'Mediana: {median_dist:.2f}px')
 
-            ax.set_xlabel('Distância Euclidiana (pixels)')
+            ax.set_xlabel('Distância Euclidiana (px, resolução original)')
             ax.set_ylabel('Frequência')
             ax.set_title(f'Keypoint {k+1}\n(Std: {std_dist:.2f}px)')
             ax.legend()
@@ -378,7 +413,7 @@ class TestEvaluator:
             # Define métrica
             if metric_type == 'distance':
                 metric = results['keypoint_distances'][k]
-                metric_name = "Distância Euclidiana"
+                metric_name = "Distância (px, original)"
             elif metric_type == 'heatmap_loss':
                 metric = results['heatmap_losses']
                 metric_name = "Heatmap Loss"
@@ -420,7 +455,7 @@ class TestEvaluator:
                            'yellow', linewidth=2, alpha=0.7)
 
                 dist = self.euclidean_distance(gt_point, pred_point)
-                ax_img.set_title(f'{title}\n{metric_name}: {val:.4f}\nDist: {dist:.2f}px')
+                ax_img.set_title(f'{title}\n{metric_name}: {val:.4f}\nDist (entrada): {dist:.2f}px')
                 ax_img.axis('off')
                 ax_img.legend(loc='upper right')
 
@@ -494,7 +529,7 @@ class TestEvaluator:
         for k in range(num_keypoints):
             distances = results['keypoint_distances'][k]
             report.append("\n" + "-"*70)
-            report.append(f"KEYPOINT {k+1} - DISTÂNCIA EUCLIDIANA (pixels)")
+            report.append(f"KEYPOINT {k+1} - DISTÂNCIA EUCLIDIANA (px, resolução original)")
             report.append("-"*70)
             report.append(f"Média:    {np.mean(distances):.2f}")
             report.append(f"Mediana:  {np.median(distances):.2f}")

@@ -135,9 +135,16 @@ class TwoStageEvaluator:
 
         test_dataset_stage1 : VFSSImageDataset com imagens completas (448×448).
         """
+        df_test = test_dataset_stage1.video_frame_df
         results = {
+            # Distâncias em px do FRAME ORIGINAL, contra a anotação original
             "keypoint_distances":  [[] for _ in range(self.num_keypoints)],
             "stage1_distances":    [[] for _ in range(self.num_keypoints)],
+            # Mesmas distâncias no espaço do Stage 1 (output_dim), para referência
+            "keypoint_distances_input": [[] for _ in range(self.num_keypoints)],
+            "sample_ids":   df_test["video_frame"].astype(str).tolist() if "video_frame" in df_test else [],
+            "patient_ids":  df_test["paciente_id"].tolist() if "paciente_id" in df_test else [],
+            "gt_original":  [],
             "keypoint_losses":     [],
             "heatmap_losses":      [],
             "roi_losses":          [],
@@ -186,11 +193,18 @@ class TwoStageEvaluator:
             pts_s1_sq = pts_s1.squeeze(0).cpu()
 
             # --- Distâncias ---
+            # (x, y) do espaço do Stage 1 → frame original, escalando x e y separadamente
+            sx, sy = test_dataset_stage1.scale_to_original(idx)
+            scale = torch.tensor([sx, sy], dtype=torch.float32)
+            gt_orig = torch.from_numpy(test_dataset_stage1.original_keypoints(idx)).float()
+            final_orig = pts_final.float().cpu() * scale
+            s1_orig = pts_s1_sq.float() * scale
             for k in range(self.num_keypoints):
-                results["keypoint_distances"][k].append(
+                results["keypoint_distances"][k].append(self.euclidean_distance(gt_orig[k], final_orig[k]))
+                results["stage1_distances"][k].append(self.euclidean_distance(gt_orig[k], s1_orig[k]))
+                results["keypoint_distances_input"][k].append(
                     self.euclidean_distance(gt_kpts[k], pts_final[k]))
-                results["stage1_distances"][k].append(
-                    self.euclidean_distance(gt_kpts[k].cpu(), pts_s1_sq[k]))
+            results["gt_original"].append(gt_orig.numpy())
 
             # --- Losses ---
             loss_total, components = loss_calculator.calculate_loss(
@@ -226,6 +240,8 @@ class TwoStageEvaluator:
         # Converte para arrays numpy
         results["keypoint_distances"] = [np.array(d) for d in results["keypoint_distances"]]
         results["stage1_distances"]   = [np.array(d) for d in results["stage1_distances"]]
+        results["keypoint_distances_input"] = [np.array(d) for d in results["keypoint_distances_input"]]
+        results["gt_original"] = np.array(results["gt_original"])
 
         def _to_np(lst):
             return np.array([v.detach().cpu().item() if torch.is_tensor(v) else v for v in lst])
@@ -324,7 +340,7 @@ class TwoStageEvaluator:
                            label=f"Média: {m:.2f}px")
                 ax.axvline(med, color="green", linestyle="--", linewidth=2,
                            label=f"Mediana: {med:.2f}px")
-                ax.set_xlabel("Distância Euclidiana (px)")
+                ax.set_xlabel("Distância Euclidiana (px, resolução original)")
                 ax.set_ylabel("Frequência")
                 ax.set_title(f"Keypoint {k+1} — {label}\n(Std: {s:.2f}px)")
                 ax.legend(); ax.grid(alpha=0.3)
@@ -352,7 +368,7 @@ class TwoStageEvaluator:
             print(f"\n--- Keypoint {k+1} ---")
             if metric_type == "distance":
                 metric      = results["keypoint_distances"][k]
-                metric_name = "Dist Final (px)"
+                metric_name = "Dist Final (px, original)"
             else:
                 metric      = results["total_losses"]
                 metric_name = "Total Loss"
@@ -394,7 +410,7 @@ class TwoStageEvaluator:
                 dist_final = self.euclidean_distance(gt_pt, pred_pt)
                 ax.set_title(
                     f"{title}\n{metric_name}: {metric[idx]:.4f}\n"
-                    f"Dist Final: {dist_final:.2f}px"
+                    f"Dist Final (entrada): {dist_final:.2f}px"
                 )
                 ax.axis("off")
                 ax.legend(loc="upper right", fontsize=8)
@@ -427,7 +443,7 @@ class TwoStageEvaluator:
             ]:
                 lines += [
                     "\n" + "-" * 70,
-                    f"KEYPOINT {k+1} — {stage_label} — DISTÂNCIA EUCLIDIANA (px)",
+                    f"KEYPOINT {k+1} — {stage_label} — DISTÂNCIA EUCLIDIANA (px, resolução original)",
                     "-" * 70,
                     f"Média:   {np.mean(dists):.2f}",
                     f"Mediana: {np.median(dists):.2f}",
